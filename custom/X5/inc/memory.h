@@ -44,6 +44,22 @@
 // do not change the test size !!!!
 #define MEM_TEST_SIZE           (0x2000)
 
+/* Started by Cursor ubuntu 20251218072017989 */
+/*
+ * Full-range DDR destructive test (VERY SLOW).
+ * 0: disabled (default)
+ * 1: enabled (runs during mt6580 mt_mem_init() after mt_set_emi()).
+ */
+#define MEM_TEST_FULL_RANGE           (0)
+
+/*
+ * If MEM_TEST_FULL_RANGE is enabled:
+ * 0: test detected DRAM size (still capped to < 0xC0000000)
+ * N: cap tested bytes to N
+ */
+#define MEM_TEST_FULL_RANGE_MAX_BYTES (0)
+/* Ended by Cursor ubuntu 20251218072017989 */
+
 /**************************************************************************
 *  DRAM SIZE 
 **************************************************************************/

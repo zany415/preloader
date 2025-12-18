@@ -50,9 +50,79 @@ extern u32 g_ddr_reserve_enable;
 extern  u32 g_ddr_reserve_success;
 extern  u32 g_ddr_reserve_ready;
 
+/* Started by Cursor ubuntu 20251218072017989 */
+#ifndef MEM_TEST_FULL_RANGE
+#define MEM_TEST_FULL_RANGE (0)
+#endif
+
+/*
+ * If non-zero, cap full-range DDR test length (bytes).
+ * 0 means use detected DRAM size (still capped to avoid crossing 0xC0000000).
+ */
+#ifndef MEM_TEST_FULL_RANGE_MAX_BYTES
+#define MEM_TEST_FULL_RANGE_MAX_BYTES (0)
+#endif
+
+#define MEM_TEST_FULL_RANGE_ADDR_CAP_END (0xC0000000U)
+/* Ended by Cursor ubuntu 20251218072017989 */
+
 
 #if MEM_TEST
 int complex_mem_test (unsigned int start, unsigned int len);
+#endif
+
+#if MEM_TEST && MEM_TEST_FULL_RANGE
+/* Started by Cursor ubuntu 20251218072017989 */
+static int full_range_dram_test(u32 base, u32 size_bytes)
+{
+    volatile u32 *p = (volatile u32 *)base;
+    u32 words = (size_bytes >> 2);
+    u32 i;
+    u32 expected;
+
+    if (words == 0)
+        return 0;
+
+    print("[%s] full_range_dram_test: base=0x%x size=0x%x bytes\n", MOD, base, size_bytes);
+
+    /* Pass 1: address-based pattern */
+    for (i = 0; i < words; i++) {
+        p[i] = (base + (i << 2)) ^ 0xA5A5A5A5U;
+        if ((i & 0x3FFFF) == 0) /* ~1MB per kick */
+            platform_wdt_kick();
+    }
+    for (i = 0; i < words; i++) {
+        expected = (base + (i << 2)) ^ 0xA5A5A5A5U;
+        if (p[i] != expected) {
+            print("[%s] DDR FAIL @0x%x: read=0x%x expected=0x%x\n",
+                  MOD, (base + (i << 2)), (u32)p[i], expected);
+            return -1000;
+        }
+        if ((i & 0x3FFFF) == 0)
+            platform_wdt_kick();
+    }
+
+    /* Pass 2: inverted address-based pattern */
+    for (i = 0; i < words; i++) {
+        p[i] = ~((base + (i << 2)) ^ 0xA5A5A5A5U);
+        if ((i & 0x3FFFF) == 0)
+            platform_wdt_kick();
+    }
+    for (i = 0; i < words; i++) {
+        expected = ~((base + (i << 2)) ^ 0xA5A5A5A5U);
+        if (p[i] != expected) {
+            print("[%s] DDR FAIL @0x%x: read=0x%x expected=0x%x\n",
+                  MOD, (base + (i << 2)), (u32)p[i], expected);
+            return -1001;
+        }
+        if ((i & 0x3FFFF) == 0)
+            platform_wdt_kick();
+    }
+
+    print("[%s] full_range_dram_test pass\n", MOD);
+    return 0;
+}
+/* Ended by Cursor ubuntu 20251218072017989 */
 #endif
 
 // --------------------------------------------------------
@@ -90,6 +160,42 @@ mt_mem_init (void)
 #if !(CFG_FPGA_PLATFORM)
     // if FPGA case, setting by cmm
     mt_set_emi ();
+#endif
+
+#if MEM_TEST && MEM_TEST_FULL_RANGE
+/* Started by Cursor ubuntu 20251218072017989 */
+    {
+        int ret;
+        u32 dram_size = platform_memory_size();
+        u32 test_bytes = dram_size;
+        u32 max_bytes = (u32)MEM_TEST_FULL_RANGE_MAX_BYTES;
+
+        if (max_bytes != 0 && test_bytes > max_bytes)
+            test_bytes = max_bytes;
+
+        /* Never cross 0xC0000000 boundary in preloader address map. */
+        if (CFG_DRAM_ADDR >= MEM_TEST_FULL_RANGE_ADDR_CAP_END) {
+            test_bytes = 0;
+        } else {
+            u32 cap_bytes = (MEM_TEST_FULL_RANGE_ADDR_CAP_END - CFG_DRAM_ADDR);
+            if (test_bytes > cap_bytes)
+                test_bytes = cap_bytes;
+        }
+
+        /* Keep 4-byte alignment. */
+        test_bytes &= ~0x3U;
+
+        if (test_bytes != 0) {
+            ret = full_range_dram_test(CFG_DRAM_ADDR, test_bytes);
+            if (ret != 0) {
+                print("[%s] full_range_dram_test fail ret=%d\n", MOD, ret);
+                ASSERT(0);
+            }
+        } else {
+            print("[%s] full_range_dram_test skipped (dram_size=0x%x)\n", MOD, dram_size);
+        }
+    }
+/* Ended by Cursor ubuntu 20251218072017989 */
 #endif
 
 #if MEM_TEST
