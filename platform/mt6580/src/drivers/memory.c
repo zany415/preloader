@@ -50,9 +50,203 @@ extern u32 g_ddr_reserve_enable;
 extern  u32 g_ddr_reserve_success;
 extern  u32 g_ddr_reserve_ready;
 
+/* Started by Cursor ubuntu 20251218072017989 */
+#ifndef MEM_TEST_FULL_RANGE
+#define MEM_TEST_FULL_RANGE (0)
+#endif
+
+/*
+ * If non-zero, cap full-range DDR test length (bytes).
+ * 0 means use detected DRAM size (still capped to avoid crossing 0xC0000000).
+ */
+#ifndef MEM_TEST_FULL_RANGE_MAX_BYTES
+#define MEM_TEST_FULL_RANGE_MAX_BYTES (0)
+#endif
+
+#define MEM_TEST_FULL_RANGE_ADDR_CAP_END (0xC0000000U)
+/* Ended by Cursor ubuntu 20251218072017989 */
+
 
 #if MEM_TEST
 int complex_mem_test (unsigned int start, unsigned int len);
+#endif
+
+#if MEM_TEST && MEM_TEST_FULL_RANGE
+/* Started by Cursor ubuntu 20251218072017989 */
+/* Started by Cursor ubuntu 20251218073626858 */
+static int ddr_data_bus_test(u32 addr)
+{
+    volatile u32 *p = (volatile u32 *)addr;
+    u32 pattern;
+    u32 readback;
+    int i;
+
+    /* walking 1s */
+    for (i = 0; i < 32; i++) {
+        pattern = (1U << i);
+        *p = pattern;
+        __asm__ __volatile__("dsb" : : : "memory");
+        readback = *p;
+        if (readback != pattern) {
+            print("[%s] DDR DATABUS FAIL @0x%x: read=0x%x expected=0x%x\n",
+                  MOD, addr, readback, pattern);
+            return -2000;
+        }
+        platform_wdt_all_kick();
+    }
+
+    /* walking 0s */
+    for (i = 0; i < 32; i++) {
+        pattern = ~(1U << i);
+        *p = pattern;
+        __asm__ __volatile__("dsb" : : : "memory");
+        readback = *p;
+        if (readback != pattern) {
+            print("[%s] DDR DATABUS FAIL @0x%x: read=0x%x expected=0x%x\n",
+                  MOD, addr, readback, pattern);
+            return -2001;
+        }
+        platform_wdt_all_kick();
+    }
+
+    return 0;
+}
+
+static int ddr_address_bus_test(u32 base, u32 size_bytes)
+{
+    volatile u32 *basep = (volatile u32 *)base;
+    u32 offset;
+    u32 addr_mask = size_bytes - 1;
+    const u32 pattern = 0xAAAAAAAAU;
+    const u32 antipattern = 0x55555555U;
+
+    if (size_bytes < 0x8)
+        return 0;
+
+    /* size must be power-of-two for this classic address test */
+    if ((size_bytes & (size_bytes - 1)) != 0) {
+        print("[%s] DDR ADDRBUS skip (size not power-of-two:0x%x)\n", MOD, size_bytes);
+        return 0;
+    }
+
+    /* write pattern to base */
+    basep[0] = pattern;
+    __asm__ __volatile__("dsb" : : : "memory");
+
+    /* write antipattern to each power-of-two offset */
+    for (offset = 4; (offset & addr_mask) != 0; offset <<= 1) {
+        volatile u32 *p = (volatile u32 *)(base + offset);
+        *p = antipattern;
+        __asm__ __volatile__("dsb" : : : "memory");
+        platform_wdt_all_kick();
+    }
+
+    /* check base still holds pattern (no aliasing) */
+    if (basep[0] != pattern) {
+        print("[%s] DDR ADDRBUS FAIL (alias) base=0x%x read=0x%x expected=0x%x\n",
+              MOD, base, (u32)basep[0], pattern);
+        return -2010;
+    }
+
+    /* check each offset holds antipattern */
+    for (offset = 4; (offset & addr_mask) != 0; offset <<= 1) {
+        volatile u32 *p = (volatile u32 *)(base + offset);
+        if (*p != antipattern) {
+            print("[%s] DDR ADDRBUS FAIL @0x%x read=0x%x expected=0x%x\n",
+                  MOD, (base + offset), (u32)(*p), antipattern);
+            return -2011;
+        }
+        platform_wdt_all_kick();
+    }
+
+    return 0;
+}
+/* Ended by Cursor ubuntu 20251218073626858 */
+
+static int full_range_dram_test(u32 base, u32 size_bytes)
+{
+    volatile u32 *p = (volatile u32 *)base;
+    u32 words = (size_bytes >> 2);
+    u32 i;
+    u32 expected;
+
+    if (words == 0)
+        return 0;
+
+    print("[%s] full_range_dram_test: base=0x%x size=0x%x bytes\n", MOD, base, size_bytes);
+
+    /* Started by Cursor ubuntu 20251218072736561 */
+    /*
+     * Notes:
+     * - mt6580 preloader init.s disables D-cache (C bit) and enables I-cache.
+     * - We still use barriers to ensure ordering for external DRAM.
+     * - This is a DESTRUCTIVE test: it overwrites the tested range.
+     */
+    __asm__ __volatile__("dsb" : : : "memory");
+    /* Ended by Cursor ubuntu 20251218072736561 */
+
+    /* Started by Cursor ubuntu 20251218073626858 */
+    /*
+     * Common memory test flow:
+     * 1) Data bus test (walking 1/0) on a fixed location
+     * 2) Address bus test (walking address) to catch aliasing/address-line faults
+     * 3) Full-range destructive pattern scan (slow)
+     */
+    {
+        int ret;
+        ret = ddr_data_bus_test(base);
+        if (ret)
+            return ret;
+        ret = ddr_address_bus_test(base, size_bytes);
+        if (ret)
+            return ret;
+    }
+    /* Ended by Cursor ubuntu 20251218073626858 */
+
+    /* Pass 1: address-based pattern */
+    for (i = 0; i < words; i++) {
+        p[i] = (base + (i << 2)) ^ 0xA5A5A5A5U;
+        if ((i & 0x3FFFF) == 0) /* ~1MB per kick */
+            platform_wdt_all_kick();
+    }
+    /* Started by Cursor ubuntu 20251218072736561 */
+    __asm__ __volatile__("dsb" : : : "memory");
+    /* Ended by Cursor ubuntu 20251218072736561 */
+    for (i = 0; i < words; i++) {
+        expected = (base + (i << 2)) ^ 0xA5A5A5A5U;
+        if (p[i] != expected) {
+            print("[%s] DDR FAIL @0x%x: read=0x%x expected=0x%x\n",
+                  MOD, (base + (i << 2)), (u32)p[i], expected);
+            return -1000;
+        }
+        if ((i & 0x3FFFF) == 0)
+            platform_wdt_all_kick();
+    }
+
+    /* Pass 2: inverted address-based pattern */
+    for (i = 0; i < words; i++) {
+        p[i] = ~((base + (i << 2)) ^ 0xA5A5A5A5U);
+        if ((i & 0x3FFFF) == 0)
+            platform_wdt_all_kick();
+    }
+    /* Started by Cursor ubuntu 20251218072736561 */
+    __asm__ __volatile__("dsb" : : : "memory");
+    /* Ended by Cursor ubuntu 20251218072736561 */
+    for (i = 0; i < words; i++) {
+        expected = ~((base + (i << 2)) ^ 0xA5A5A5A5U);
+        if (p[i] != expected) {
+            print("[%s] DDR FAIL @0x%x: read=0x%x expected=0x%x\n",
+                  MOD, (base + (i << 2)), (u32)p[i], expected);
+            return -1001;
+        }
+        if ((i & 0x3FFFF) == 0)
+            platform_wdt_all_kick();
+    }
+
+    print("[%s] full_range_dram_test pass\n", MOD);
+    return 0;
+}
+/* Ended by Cursor ubuntu 20251218072017989 */
 #endif
 
 // --------------------------------------------------------
@@ -90,6 +284,42 @@ mt_mem_init (void)
 #if !(CFG_FPGA_PLATFORM)
     // if FPGA case, setting by cmm
     mt_set_emi ();
+#endif
+
+#if MEM_TEST && MEM_TEST_FULL_RANGE
+/* Started by Cursor ubuntu 20251218072017989 */
+    {
+        int ret;
+        u32 dram_size = platform_memory_size();
+        u32 test_bytes = dram_size;
+        u32 max_bytes = (u32)MEM_TEST_FULL_RANGE_MAX_BYTES;
+
+        if (max_bytes != 0 && test_bytes > max_bytes)
+            test_bytes = max_bytes;
+
+        /* Never cross 0xC0000000 boundary in preloader address map. */
+        if (CFG_DRAM_ADDR >= MEM_TEST_FULL_RANGE_ADDR_CAP_END) {
+            test_bytes = 0;
+        } else {
+            u32 cap_bytes = (MEM_TEST_FULL_RANGE_ADDR_CAP_END - CFG_DRAM_ADDR);
+            if (test_bytes > cap_bytes)
+                test_bytes = cap_bytes;
+        }
+
+        /* Keep 4-byte alignment. */
+        test_bytes &= ~0x3U;
+
+        if (test_bytes != 0) {
+            ret = full_range_dram_test(CFG_DRAM_ADDR, test_bytes);
+            if (ret != 0) {
+                print("[%s] full_range_dram_test fail ret=%d\n", MOD, ret);
+                ASSERT(0);
+            }
+        } else {
+            print("[%s] full_range_dram_test skipped (dram_size=0x%x)\n", MOD, dram_size);
+        }
+    }
+/* Ended by Cursor ubuntu 20251218072017989 */
 #endif
 
 #if MEM_TEST
