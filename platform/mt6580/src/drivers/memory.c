@@ -85,12 +85,25 @@ static int full_range_dram_test(u32 base, u32 size_bytes)
 
     print("[%s] full_range_dram_test: base=0x%x size=0x%x bytes\n", MOD, base, size_bytes);
 
+    /* Started by Cursor ubuntu 20251218072736561 */
+    /*
+     * Notes:
+     * - mt6580 preloader init.s disables D-cache (C bit) and enables I-cache.
+     * - We still use barriers to ensure ordering for external DRAM.
+     * - This is a DESTRUCTIVE test: it overwrites the tested range.
+     */
+    __asm__ __volatile__("dsb" : : : "memory");
+    /* Ended by Cursor ubuntu 20251218072736561 */
+
     /* Pass 1: address-based pattern */
     for (i = 0; i < words; i++) {
         p[i] = (base + (i << 2)) ^ 0xA5A5A5A5U;
         if ((i & 0x3FFFF) == 0) /* ~1MB per kick */
-            platform_wdt_kick();
+            platform_wdt_all_kick();
     }
+    /* Started by Cursor ubuntu 20251218072736561 */
+    __asm__ __volatile__("dsb" : : : "memory");
+    /* Ended by Cursor ubuntu 20251218072736561 */
     for (i = 0; i < words; i++) {
         expected = (base + (i << 2)) ^ 0xA5A5A5A5U;
         if (p[i] != expected) {
@@ -99,15 +112,18 @@ static int full_range_dram_test(u32 base, u32 size_bytes)
             return -1000;
         }
         if ((i & 0x3FFFF) == 0)
-            platform_wdt_kick();
+            platform_wdt_all_kick();
     }
 
     /* Pass 2: inverted address-based pattern */
     for (i = 0; i < words; i++) {
         p[i] = ~((base + (i << 2)) ^ 0xA5A5A5A5U);
         if ((i & 0x3FFFF) == 0)
-            platform_wdt_kick();
+            platform_wdt_all_kick();
     }
+    /* Started by Cursor ubuntu 20251218072736561 */
+    __asm__ __volatile__("dsb" : : : "memory");
+    /* Ended by Cursor ubuntu 20251218072736561 */
     for (i = 0; i < words; i++) {
         expected = ~((base + (i << 2)) ^ 0xA5A5A5A5U);
         if (p[i] != expected) {
@@ -116,7 +132,7 @@ static int full_range_dram_test(u32 base, u32 size_bytes)
             return -1001;
         }
         if ((i & 0x3FFFF) == 0)
-            platform_wdt_kick();
+            platform_wdt_all_kick();
     }
 
     print("[%s] full_range_dram_test pass\n", MOD);
