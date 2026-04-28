@@ -101,8 +101,10 @@ uint32_t get_img_info(uint8_t *hdr_buf, uint32_t hdr_buf_sz, struct img_info *im
 #if LOAD_BOOTIMG_SUPPORT
 	if (!memcmp(bootimg_hdr->magic, BOOTIMG_MAGIC, strlen(BOOTIMG_MAGIC))) {
 		uint32_t page_sz = bootimg_hdr->page_sz;
-		if (page_sz > BOOTIMG_HDR_SZ)
+/* Started by Cursor ubuntu 20260428015708575 */
+		if ((page_sz < BOOTIMG_HDR_SZ) || (page_sz & (page_sz - 1)))
 			return ERR_VB_NOT_VALID_PAGE_SZ;
+/* Ended by Cursor ubuntu 20260428015708575 */
 
 		img_info->img_hdr_type = IMG_HDR_TYPE_BOOT;
 		img_info->img_hdr_sz   = page_sz;
@@ -142,8 +144,10 @@ uint32_t get_img_info(uint8_t *hdr_buf, uint32_t hdr_buf_sz, struct img_info *im
 		img_info->img_dsz = img_info->img_sz;
 		img_info->img_dsz_high = img_info->img_sz_high;
 
-		memset(img_info->img_name, 0x0, MAX_NAME_SZ);
-		memcpy(img_info->img_name, bootimg_hdr->name, BOOTIMG_NAME_SZ);
+/* Started by Cursor ubuntu 20260428015803649 */
+		memset(img_info->name, 0x0, MAX_NAME_SZ);
+		memcpy(img_info->name, bootimg_hdr->name, BOOTIMG_NAME_SZ);
+/* Ended by Cursor ubuntu 20260428015803649 */
 
 		return ret;
 	}
